@@ -21,6 +21,7 @@ DEFAULTS: dict[str, Any] = {
         "reler": {"modelo": "claude-sonnet-5-5", "esforco": "low"},
         "gerar": {"modelo": "claude-opus-5-5", "esforco": "medium"},
         "explicar": {"modelo": "claude-sonnet-5-5", "esforco": "high"},
+        "conversar": {"modelo": "claude-opus-5-5", "esforco": "medium"},
     },
     "intervalos": [1, 3, 7, 15, 30, 60],
     "intervalo_manutencao": 30,
@@ -43,7 +44,11 @@ def get(chave: str) -> Any:
     r = db.row("SELECT valor FROM config WHERE chave = ?", (chave,))
     if r is None:
         return DEFAULTS.get(chave)
-    return json.loads(r["valor"])
+    valor = json.loads(r["valor"])
+    if chave == "modelos" and isinstance(valor, dict):
+        # tarefas novas (ex.: "conversar") entram com o padrão sem mexer no que já foi escolhido
+        valor = {**DEFAULTS["modelos"], **valor}
+    return valor
 
 
 def set(chave: str, valor: Any) -> None:  # noqa: A001

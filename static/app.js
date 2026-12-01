@@ -159,6 +159,43 @@
     return t.split(/(\*\*[^*]+\*\*)/g).map((p) => (p.startsWith("**") && p.endsWith("**") ? h("strong", null, p.slice(2, -2)) : p));
   }
 
+  /* destaques da questão: **negrito/grifado**, __sublinhado__, *itálico* (sempre como texto, nunca HTML) */
+  function formatado(t) {
+    return String(t || "").split(/(\*\*[^*\n]+?\*\*|__[^_\n]+?__|\*[^*\s][^*\n]*?\*)/g).map((p) => {
+      if (p.length > 4 && p.startsWith("**") && p.endsWith("**")) return h("strong", { class: "destaque" }, p.slice(2, -2));
+      if (p.length > 4 && p.startsWith("__") && p.endsWith("__")) return h("u", null, p.slice(2, -2));
+      if (p.length > 2 && p.startsWith("*") && p.endsWith("*")) return h("em", null, p.slice(1, -1));
+      return p;
+    });
+  }
+  function temDestaque(t) { return /\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\s][^*\n]*\*/.test(t || ""); }
+
+  /* texto copiado do Tec vem com HTML na área de transferência: converte negrito/sublinhado/itálico na marcação */
+  function htmlParaMarcacao(html) {
+    let doc;
+    try { doc = new DOMParser().parseFromString(html, "text/html"); } catch (e) { return ""; }
+    const BLOCOS = new Set(["P", "DIV", "LI", "TR", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "SECTION", "ARTICLE"]);
+    function andar(no) {
+      if (no.nodeType === 3) return no.nodeValue.replace(/\s+/g, " ");
+      if (no.nodeType !== 1) return "";
+      const tag = no.tagName;
+      if (tag === "SCRIPT" || tag === "STYLE" || tag === "HEAD") return "";
+      if (tag === "BR") return "\n";
+      let dentro = Array.from(no.childNodes).map(andar).join("");
+      const est = (no.getAttribute("style") || "").toLowerCase();
+      const peso = /font-weight\s*:\s*(bold|[6-9]00)/.test(est);
+      const sublinhado = /text-decoration[^;]*underline/.test(est);
+      const fundo = /background(-color)?\s*:\s*(?!transparent|none|initial|inherit|rgba\(0,\s*0,\s*0,\s*0\)|#fff\b|#ffffff\b|white\b)[^;]+/.test(est);
+      const italico = /font-style\s*:\s*italic/.test(est);
+      const embrulhar = (m) => { const s = dentro.trim(); if (!s) return dentro; const esp = dentro.match(/^\s*/)[0], fim = dentro.match(/\s*$/)[0]; return esp + m + s + m + fim; };
+      if (tag === "B" || tag === "STRONG" || tag === "MARK" || peso || fundo) dentro = embrulhar("**");
+      else if (tag === "U" || tag === "INS" || sublinhado) dentro = embrulhar("__");
+      else if (tag === "I" || tag === "EM" || italico) dentro = embrulhar("*");
+      return BLOCOS.has(tag) ? dentro + "\n" : dentro;
+    }
+    return andar(doc.body).replace(/\*\*\*\*/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
   function carregando(msg) { return h("div", { class: "carregando" }, msg || "Carregando…"); }
   function alerta(tipo, ...conteudo) {
     const ic = { aviso: "alerta", erro: "alerta", ok: "certo", info: "info" }[tipo];
@@ -538,8 +575,18 @@
       const itens = ev.clipboardData ? Array.from(ev.clipboardData.items) : [];
       const img = itens.find((i) => i.kind === "file" && i.type.startsWith("image/"));
       if (img) { ev.preventDefault(); ler({ imagem: img.getAsFile() }); return; }
-      if (ev.target && ev.target.tagName === "TEXTAREA") return;
-      const texto = ev.clipboardData && ev.clipboardData.getData("text/plain");
+      const html = ev.clipboardData && ev.clipboardData.getData("text/html");
+      const comDestaque = html ? htmlParaMarcacao(html) : "";
+      if (ev.target && ev.target.tagName === "TEXTAREA") {
+        if (comDestaque && temDestaque(comDestaque)) {
+          ev.preventDefault();
+          const ta = ev.target, ini = ta.selectionStart, fim = ta.selectionEnd;
+          ta.value = ta.value.slice(0, ini) + comDestaque + ta.value.slice(fim);
+          ta.dispatchEvent(new Event("input"));
+        }
+        return;
+      }
+      const texto = comDestaque || (ev.clipboardData && ev.clipboardData.getData("text/plain"));
       if (texto && texto.trim()) { ev.preventDefault(); ler({ texto }); }
     }
     document.addEventListener("paste", aoColar);
@@ -602,6 +649,15 @@
       const fEnun = h("textarea", { class: "inp", "aria-label": "Enunciado", rows: "2", style: { fontSize: "16px" } });
       fEnun.value = d.enunciado;
       autoAltura(fEnun);
+      const previa = h("div", { class: "previa-destaque" });
+      function atualizarPrevia() {
+        limpar(previa);
+        if (!temDestaque(fEnun.value)) { previa.classList.add("oculto"); return; }
+        previa.classList.remove("oculto");
+        adicionar(previa, [h("div", { class: "rotulo" }, "Como vai aparecer"), h("div", { class: "q-enun", style: { margin: 0 } }, formatado(fEnun.value))]);
+      }
+      fEnun.addEventListener("input", atualizarPrevia);
+      atualizarPrevia();
       const alts = (d.alternativas || []).map((a) => ({ letra: a.letra, texto: a.texto }));
       let gabarito = d.gabarito || "";
       let gabEditado = false;
@@ -652,7 +708,7 @@
             h("label", { class: "campo" }, h("span", null, "Matéria"), fMateria),
             h("label", { class: "campo" }, h("span", null, "Assunto"), fAssunto, avisoTop),
             h("label", { class: "campo largo" }, h("span", null, "Prova"), fProva)),
-          h("div", { class: "campo", style: { marginTop: "18px" } }, h("span", null, "Enunciado"), fEnun),
+          h("div", { class: "campo", style: { marginTop: "18px" } }, h("span", null, "Enunciado"), fEnun, previa),
           h("div", { class: "campo", style: { marginTop: "14px" } }, h("span", null, "Alternativas"), altsBox),
           h("div", { class: "campo", style: { marginTop: "16px" } }, h("span", null, "Situação no Tec"), situacaoBox)),
         h("div", { class: "cad-rodape" }, btnSalvar,
@@ -806,7 +862,7 @@
       let cabEls = cabecalhoQuestao(q, opcCab());
       main.appendChild(h("article", { class: "card q-card" },
         cabEls,
-        h("div", { class: "q-corpo" }, invBox, h("p", { class: "q-enun" }, q.enunciado), altsBox, fb, acoes)));
+        h("div", { class: "q-corpo" }, invBox, h("p", { class: "q-enun" }, formatado(q.enunciado)), altsBox, fb, acoes)));
       function atualizarCab() {
         const novo = cabecalhoQuestao(q, opcCab());
         cabEls[0].replaceWith(novo[0]);
@@ -827,7 +883,7 @@
             onclick: () => { selecionada = a.letra; desenharAlts(); desenharAcoes(); },
             oncontextmenu: (ev) => { ev.preventDefault(); if (riscadas.has(a.letra)) riscadas.delete(a.letra); else riscadas.add(a.letra); desenharAlts(); },
             title: respondida ? null : "Clique para marcar · botão direito para riscar",
-          }, h("span", { class: "l" }, a.letra), h("span", { class: "t" }, a.texto)));
+          }, h("span", { class: "l" }, a.letra), h("span", { class: "t" }, formatado(a.texto))));
         });
       }
 
@@ -856,13 +912,13 @@
           Object.assign(q, r.questao);
           respondida = true;
           desenharAlts(); desenharAcoes(); atualizarCab();
-          limpar(fb); fb.appendChild(blocoFeedback(q, selecionada, r.correta));
+          limpar(fb); fb.appendChild(blocoFeedback(q, selecionada, r.correta, it.item_id));
           if (painelCache && painelCache.sessao_aberta) { painelCache.sessao_aberta.respondidas++; desenharNav("sessao"); }
         } catch (e) { toast(e.message, true); }
       }
 
       desenharAlts(); desenharAcoes();
-      if (respondida) fb.appendChild(blocoFeedback(q, selecionada, it.correta));
+      if (respondida) fb.appendChild(blocoFeedback(q, selecionada, it.correta, it.item_id));
 
       aoTeclar((ev) => {
         if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
@@ -904,7 +960,7 @@
         r.erradas.forEach((e, n) => {
           const it = st.itens.find((x) => x.item_id === e.item_id);
           if (!it) return;
-          main.appendChild(questaoExpansivel(it.questao, { titulo: "Erro " + (n + 1), materia: it.materia, assunto: it.assunto, topico: it.topico, resposta: e.resposta }));
+          main.appendChild(questaoExpansivel(it.questao, { titulo: "Erro " + (n + 1), materia: it.materia, assunto: it.assunto, topico: it.topico, resposta: e.resposta, itemId: it.item_id }));
         });
       }
     }
@@ -916,10 +972,10 @@
     const resumoBtn = h("button", { class: "alt", style: { gridTemplateColumns: "1fr auto", background: "var(--sup)", borderBottom: "0" }, onclick: () => {
       if (!corpo.firstChild) {
         adicionar(corpo, cabecalhoQuestao(q, { titulo: opc.titulo, materia: opc.materia, assunto: opc.assunto, topico: opc.topico }));
-        corpo.appendChild(h("div", { class: "q-corpo" }, h("p", { class: "q-enun" }, q.enunciado),
+        corpo.appendChild(h("div", { class: "q-corpo" }, h("p", { class: "q-enun" }, formatado(q.enunciado)),
           h("div", { class: "alts" }, q.alternativas.map((a) => h("div", { class: "alt" + (a.letra === q.gabarito ? " certa" : "") + (a.letra === opc.resposta && a.letra !== q.gabarito ? " errada" : "") + (a.letra === opc.resposta && a.letra === q.gabarito ? " sel" : ""), style: { cursor: "default" } },
-            h("span", { class: "l" }, a.letra), h("span", { class: "t" }, a.texto)))),
-          blocoFeedback(q, opc.resposta, opc.resposta === q.gabarito)));
+            h("span", { class: "l" }, a.letra), h("span", { class: "t" }, formatado(a.texto))))),
+          blocoFeedback(q, opc.resposta, opc.resposta === q.gabarito, opc.itemId)));
         if (extras) corpo.appendChild(extras);
       }
       corpo.classList.toggle("oculto");
@@ -928,7 +984,7 @@
     return h("section", { class: "card q-card", style: { marginBottom: "10px", opacity: q.status && q.status !== "ativa" ? 0.6 : 1 } }, resumoBtn, corpo);
   }
 
-  function blocoFeedback(q, resposta, correta) {
+  function blocoFeedback(q, resposta, correta, itemId) {
     const box = h("div");
     if (resposta) {
       box.appendChild(h("div", { class: "resultado " + (correta ? "ok" : "erro") }, icone(correta ? "certo" : "errado"),
@@ -952,7 +1008,7 @@
       limpar(expl);
       expl.appendChild(h("div", { style: { marginTop: "14px" } }, carregando("Explicando com o " + rotuloModelo("explicar") + "…")));
       try {
-        const r = await api("/api/questoes/" + q.id + "/explicar", { method: "POST", body: { resposta, modo } });
+        const r = await api("/api/questoes/" + q.id + "/explicar", { method: "POST", body: { resposta, modo, item_id: itemId || null } });
         mostrarExpl(r.texto);
       } catch (e) {
         limpar(expl);
@@ -968,7 +1024,60 @@
     box.appendChild(h("div", { class: "q-acoes" }, btn));
     box.appendChild(expl);
     if (q.explicacao_detalhada) mostrarExpl(q.explicacao_detalhada);
+    box.appendChild(caixaConversa(q, resposta, itemId));
     return box;
+  }
+
+  /* conversa com o professor sobre a questão (fica salva; ao voltar na questão, o histórico continua) */
+  function caixaConversa(q, resposta, itemId) {
+    const lista = h("div", { class: "conversa-lista" });
+    const campo = h("textarea", { class: "inp", rows: "2", placeholder: "Pergunte ao professor sobre esta questão…", "aria-label": "Pergunta ao professor" });
+    autoAltura(campo);
+    const enviar = h("button", { class: "btn prim", onclick: () => mandar() }, "Enviar");
+    const status = h("div");
+    const caixa = h("div", { class: "comentario conversa" },
+      h("div", { class: "cab" }, icone("info"), "Pergunte ao professor", h("span", { class: "mudo", style: { fontWeight: 400, marginLeft: "auto", fontSize: "12.5px" } }, rotuloModelo("conversar"))),
+      h("div", { class: "corpo" }, lista, status, h("div", { class: "conversa-envio" }, campo, enviar)));
+
+    function bolha(papel, texto) {
+      lista.appendChild(papel === "estudante"
+        ? h("div", { class: "msg msg-eu" }, texto)
+        : h("div", { class: "msg msg-prof" }, textoRico(texto)));
+    }
+
+    async function carregar() {
+      try {
+        const hist = await api("/api/questoes/" + q.id + "/conversa" + (itemId ? "?item_id=" + itemId : ""));
+        hist.forEach((m) => bolha(m.papel, m.texto));
+      } catch (e) { /* sem histórico */ }
+    }
+
+    async function mandar(modo) {
+      const pergunta = campo.value.trim();
+      if (!pergunta || enviar.disabled) return;
+      enviar.disabled = true; campo.disabled = true;
+      bolha("estudante", pergunta);
+      limpar(status);
+      status.appendChild(h("div", { style: { margin: "6px 0 10px" } }, carregando("O professor está respondendo (" + rotuloModelo("conversar") + ")…")));
+      try {
+        const r = await api("/api/questoes/" + q.id + "/conversa", { method: "POST", body: { pergunta, resposta, item_id: itemId || null, modo } });
+        limpar(status);
+        bolha("professor", r.texto);
+        campo.value = ""; campo.dispatchEvent(new Event("input"));
+      } catch (e) {
+        lista.lastChild && lista.removeChild(lista.lastChild);
+        limpar(status);
+        status.appendChild(h("div", { style: { margin: "6px 0 10px" } }, caixaErroIA(e, (m) => { limpar(status); mandar(m); })));
+      } finally {
+        enviar.disabled = false; campo.disabled = false; campo.focus();
+      }
+    }
+
+    campo.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); mandar(); }
+    });
+    carregar();
+    return caixa;
   }
 
   function painelInvalidar(q, depois, cancelar) {
@@ -1552,7 +1661,7 @@
 
     const MODELOS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"];
     const ESFORCOS = [["low", "baixo"], ["medium", "médio"], ["high", "alto"], ["xhigh", "muito alto"], ["max", "máximo"]];
-    const NOMES_T = { ler: "Ler print ou texto colado", reler: "Reler com Sonnet", gerar: "Gerar questões e conferir gabaritos", explicar: "Explicar melhor" };
+    const NOMES_T = { ler: "Ler print ou texto colado", reler: "Reler com Sonnet", gerar: "Gerar questões e conferir gabaritos", explicar: "Explicar melhor", conversar: "Pergunte ao professor" };
     const modelos = JSON.parse(JSON.stringify(c.modelos));
     main.appendChild(card("Modelo e esforço por tarefa", null, null, h("div", { class: "tab-wrap" }, h("table", { class: "tab" },
       h("thead", null, h("tr", null, h("th", null, "Tarefa"), h("th", null, "Modelo"), h("th", null, "Esforço"))),

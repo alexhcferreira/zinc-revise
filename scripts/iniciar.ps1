@@ -1,5 +1,5 @@
 # Sobe o ZincRevise em 127.0.0.1:3001 (só local). O acesso de fora é pelo Tailscale Funnel.
-# Chamado pela tarefa agendada no logon e a cada 5 minutos (ver instalar-tarefa.ps1).
+# Chamado pela tarefa agendada quando o PC liga e a cada 5 minutos (ver instalar-tarefa.ps1).
 # Se o servidor cair por qualquer motivo, este script o religa sozinho.
 $raiz = Split-Path -Parent $PSScriptRoot
 Set-Location $raiz

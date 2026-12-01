@@ -155,6 +155,17 @@ CREATE TABLE IF NOT EXISTS login_sessao (
     token_hash  TEXT PRIMARY KEY,
     criado_em   TEXT NOT NULL
 );
+
+-- conversa com o professor sobre uma questão (por item da sessão quando as letras foram embaralhadas)
+CREATE TABLE IF NOT EXISTS conversa (
+    id          INTEGER PRIMARY KEY,
+    questao_id  INTEGER NOT NULL REFERENCES questao(id) ON DELETE CASCADE,
+    item_id     INTEGER,
+    papel       TEXT NOT NULL,      -- estudante | professor
+    texto       TEXT NOT NULL,
+    criado_em   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_conversa ON conversa(questao_id, item_id, id);
 """
 
 
@@ -208,6 +219,7 @@ MIGRACOES = {
     "sessao": {"teste": "INTEGER NOT NULL DEFAULT 0"},
     "login_tentativa": {"ip": "TEXT NOT NULL DEFAULT ''"},
     "lei": {"apelidos": "TEXT NOT NULL DEFAULT ''"},
+    "sessao_item": {"ordem_alts": "TEXT NOT NULL DEFAULT ''", "explicacao": "TEXT NOT NULL DEFAULT ''"},
     "questao": {"assunto": "TEXT NOT NULL DEFAULT ''", "tec_codigo": "TEXT NOT NULL DEFAULT ''",
                 "tec_prova": "TEXT NOT NULL DEFAULT ''"},
 }

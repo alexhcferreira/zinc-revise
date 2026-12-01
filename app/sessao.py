@@ -6,7 +6,7 @@ import math
 import random
 from datetime import date, timedelta
 
-from . import config, db, srs
+from . import config, db, embaralhar, srs
 from .questoes import ids_vistos_recentes, questao_publica, srs_cfg
 
 
@@ -123,11 +123,19 @@ def montar_sessao(rng: random.Random | None = None) -> dict:
         sid = conn.execute(
             "INSERT INTO sessao(data, iniciada_em) VALUES(?, ?)", (db.hoje().isoformat(), db.agora())
         ).lastrowid
-        conn.executemany(
-            "INSERT INTO sessao_item(sessao_id, topico_id, questao_id, ordem) VALUES(?, ?, ?, ?)",
-            [(sid, tid, qid, i) for i, (tid, qid) in enumerate(itens)],
-        )
+        _inserir_itens(conn, sid, itens, rng)
     return estado(sid)
+
+
+def _inserir_itens(conn, sid: int, itens: list[tuple[int, int]], rng: random.Random) -> None:
+    """Grava os itens da sessão com a ordem sorteada das alternativas de cada questão."""
+    alts = {r["id"]: r["alternativas_json"] for r in db.rows(
+        f"SELECT id, alternativas_json FROM questao WHERE id IN ({','.join('?' * len(itens))})",
+        tuple(q for _, q in itens))}
+    conn.executemany(
+        "INSERT INTO sessao_item(sessao_id, topico_id, questao_id, ordem, ordem_alts) VALUES(?, ?, ?, ?, ?)",
+        [(sid, tid, qid, i, embaralhar.sortear_ordem(alts.get(qid, "[]"), rng)) for i, (tid, qid) in enumerate(itens)],
+    )
 
 
 def _montar_sessao_teste(rng: random.Random, limite: int = 60) -> dict:
@@ -142,10 +150,7 @@ def _montar_sessao_teste(rng: random.Random, limite: int = 60) -> dict:
         sid = conn.execute(
             "INSERT INTO sessao(data, iniciada_em, teste) VALUES(?, ?, 1)", (db.hoje().isoformat(), db.agora())
         ).lastrowid
-        conn.executemany(
-            "INSERT INTO sessao_item(sessao_id, topico_id, questao_id, ordem) VALUES(?, ?, ?, ?)",
-            [(sid, tid, qid, i) for i, (tid, qid) in enumerate(itens)],
-        )
+        _inserir_itens(conn, sid, itens, rng)
     return estado(sid)
 
 
@@ -167,10 +172,14 @@ def estado(sessao_id: int) -> dict:
     for it in itens:
         respondida = it["resposta"] is not None
         q = questao_publica({**it, "id": it["questao_id"]}, com_gabarito=respondida or bool(it["invalidada"]))
+        q = embaralhar.apresentar(q, it["ordem_alts"])
+        if it["ordem_alts"] and it["explicacao"]:
+            q["explicacao_detalhada"] = it["explicacao"]
         out.append({
             "item_id": it["item_id"], "topico_id": it["topico_id"], "topico": it["topico"], "materia": it["materia"],
             "assunto": it["assunto"] or it["topico_assunto"] or "",
-            "resposta": it["resposta"], "correta": None if it["correta"] is None else bool(it["correta"]),
+            "resposta": embaralhar.para_tela(it["resposta"], it["ordem_alts"]),
+            "correta": None if it["correta"] is None else bool(it["correta"]),
             "invalidada": bool(it["invalidada"]), "questao": q,
         })
     resumo = resumo_sessao(sessao_id) if s["status"] == "concluida" else None
@@ -188,13 +197,16 @@ def responder(item_id: int, resposta: str) -> dict:
     if it["resposta"] is not None:
         raise ValueError("Questão já respondida.")
     q = db.row("SELECT * FROM questao WHERE id = ?", (it["questao_id"],))
-    resposta = resposta.strip().upper()[:1]
+    resposta = embaralhar.para_original(resposta, it["ordem_alts"])  # guarda sempre a letra original
     correta = int(resposta == q["gabarito"])
     db.get_conn().execute(
         "UPDATE sessao_item SET resposta = ?, correta = ?, respondida_em = ? WHERE id = ?",
         (resposta, correta, db.agora(), item_id),
     )
-    return {"correta": bool(correta), "questao": questao_publica(q)}
+    pub = embaralhar.apresentar(questao_publica(q), it["ordem_alts"])
+    if it["ordem_alts"] and it["explicacao"]:
+        pub["explicacao_detalhada"] = it["explicacao"]
+    return {"correta": bool(correta), "questao": pub}
 
 
 def pendentes(sessao_id: int) -> int:
@@ -278,14 +290,15 @@ def _montar_resumo(sessao_id: int, revs: list[dict], teste: bool) -> dict:
     acertos = sum(r["acertos"] for r in revs)
     total = sum(r["total"] for r in revs)
     erradas = db.rows(
-        """SELECT si.id AS item_id, si.resposta, q.id FROM sessao_item si JOIN questao q ON q.id = si.questao_id
+        """SELECT si.id AS item_id, si.resposta, si.ordem_alts, q.id FROM sessao_item si JOIN questao q ON q.id = si.questao_id
            WHERE si.sessao_id = ? AND si.correta = 0 AND si.invalidada = 0 ORDER BY si.ordem""",
         (sessao_id,),
     )
     return {
         "topicos": revs, "acertos": acertos, "total": total, "teste": teste,
         "pct": round(100 * acertos / total, 1) if total else 0,
-        "erradas": [{"item_id": e["item_id"], "resposta": e["resposta"], "questao_id": e["id"]} for e in erradas],
+        "erradas": [{"item_id": e["item_id"], "resposta": embaralhar.para_tela(e["resposta"], e["ordem_alts"]),
+                     "questao_id": e["id"]} for e in erradas],
     }
 
 

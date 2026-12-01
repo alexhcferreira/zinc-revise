@@ -310,6 +310,20 @@ table.tab { width: 100%; border-collapse: collapse; font-size: 14px; }
 .q-prova .ico { width: 15px; height: 15px; color: var(--texto-2); }
 .q-corpo { padding: 20px; }
 .q-enun { font-size: 16px; line-height: 1.6; margin: 0 0 16px; white-space: pre-wrap; }
+.q-enun strong.destaque, .alt strong.destaque { font-weight: 700; color: var(--texto); }
+.q-enun u, .alt u { text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.conversa .corpo { display: flex; flex-direction: column; gap: 0; }
+.conversa-lista { display: flex; flex-direction: column; gap: 10px; }
+.conversa-lista:not(:empty) { margin-bottom: 12px; }
+.msg { max-width: 88%; padding: 10px 13px; border-radius: 12px; font-size: 15px; line-height: 1.55; }
+.msg-eu { align-self: flex-end; background: var(--prim); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
+.msg-prof { align-self: flex-start; background: var(--sup); border: 1px solid var(--borda); border-bottom-left-radius: 4px; }
+.conversa-envio { display: flex; gap: 8px; align-items: flex-end; }
+.conversa-envio textarea { resize: none; overflow: hidden; min-height: 42px; }
+.conversa-envio .btn { height: 42px; }
+@media (max-width: 860px) { .msg { max-width: 94%; } }
+.previa-destaque { margin-top: 8px; padding: 10px 12px; border: 1px dashed var(--borda-forte); border-radius: var(--r-sm); background: var(--sup-2); }
+.previa-destaque .rotulo { margin-bottom: 4px; }
 .alts { display: flex; flex-direction: column; border-top: 1px solid var(--borda); }
 .alt {
   display: grid; grid-template-columns: 30px 1fr; gap: 12px; align-items: start; text-align: left; width: 100%;

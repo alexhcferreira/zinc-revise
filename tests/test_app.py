@@ -29,6 +29,15 @@ def app_env(tmp_path, monkeypatch):
     db.reset_thread_conn()
 
 
+def letra_na_tela(item_id: int, letra_original: str | None = None) -> str:
+    """Letra que aparece na tela para a alternativa certa (ou para letra_original) desse item da sessão."""
+    from app import db, embaralhar
+
+    it = db.row("SELECT si.ordem_alts, q.gabarito FROM sessao_item si JOIN questao q ON q.id = si.questao_id "
+                "WHERE si.id = ?", (item_id,))
+    return embaralhar.para_tela(letra_original or it["gabarito"], it["ordem_alts"])
+
+
 # ---------------------------------------------------------------------------
 # Regras puras
 # ---------------------------------------------------------------------------
@@ -186,8 +195,7 @@ def test_fluxo_cadastro_geracao_sessao(app_env, monkeypatch):
 
     # responde tudo certo
     for it in itens:
-        gab = db.row("SELECT gabarito FROM questao WHERE id = ?", (it["questao"]["id"],))["gabarito"]
-        sessao.responder(it["item_id"], gab)
+        sessao.responder(it["item_id"], letra_na_tela(it["item_id"]))
     fim = sessao.concluir(st["sessao"]["id"])
     assert fim["resumo"]["pct"] == 100
     t = db.row("SELECT * FROM topico WHERE id = ?", (tid,))
@@ -229,8 +237,8 @@ def test_invalidada_nao_conta(app_env, monkeypatch):
     st = sessao.montar_sessao(random.Random(3))
     itens = st["itens"]
     questoes.invalidar(itens[0]["questao"]["id"], "ambígua")
-    sessao.responder(itens[1]["item_id"], "B")
-    sessao.responder(itens[2]["item_id"], "B")
+    sessao.responder(itens[1]["item_id"], letra_na_tela(itens[1]["item_id"]))
+    sessao.responder(itens[2]["item_id"], letra_na_tela(itens[2]["item_id"]))
     fim = sessao.concluir(st["sessao"]["id"])
     assert fim["resumo"]["total"] == 2 and fim["resumo"]["acertos"] == 2
     assert db.row("SELECT status FROM questao WHERE id = ?", (itens[0]["questao"]["id"],))["status"] == "invalidada"
@@ -278,7 +286,7 @@ def test_estatisticas_por_materia(app_env):
     base = {"lei_seca": True, "alternativas": [{"letra": l, "texto": l} for l in "ABCDE"], "dispositivo_ref": ""}
     questoes.salvar_real({**base, "materia": "Direito Penal", "topico": "Art. 121", "enunciado": "a", "situacao": "errou", "marcada": "A", "gabarito": "B"})
     questoes.salvar_real({**base, "materia": "Direito Penal", "topico": "Art. 155", "enunciado": "b", "situacao": "acertou", "marcada": "B", "gabarito": "B"})
-    r = stats.estatisticas("2026-11-01", "2026-11-30", fonte="tec")
+    r = stats.estatisticas("2026-11-01", "2099-12-31", fonte="tec")
     assert r["geral"]["resolvidas"] == 2 and r["geral"]["acertos"] == 1
     assert r["materias"][0]["sigla"] == "DP" and len(r["materias"][0]["topicos"]) == 2
     assert stats.sigla_materia("Direito Processual Civil") == "DPC"
@@ -308,7 +316,7 @@ def test_modo_teste_nao_mexe_na_revisao(app_env):
     t = db.row("SELECT * FROM topico")
     assert (t["etapa"], t["proxima_revisao"]) == antes
     assert db.row("SELECT SUM(vezes_vista) AS n FROM questao")["n"] == 0
-    assert stats.estatisticas("2026-11-01", "2026-11-30", fonte="app")["geral"]["resolvidas"] == 0
+    assert stats.estatisticas("2026-11-01", "2099-12-31", fonte="app")["geral"]["resolvidas"] == 0
 
     # desligar volta ao normal e descarta as sessões de teste
     config.set("modo_teste_sessao", False)
@@ -366,3 +374,90 @@ def test_numeros_de_artigo_e_blocos():
     assert d == ["1234", "1235", "1248-A", "1249", "1@2"]
     assert leis.parse_referencia("NSCGJ, art. 1235") == ("nscgj", "1235")
     assert leis.parse_referencia("CPC, art. 1.026") == ("cpc", "1026")
+
+
+def test_alternativas_embaralhadas_sem_mudar_o_banco(app_env):
+    import json
+
+    from app import db, embaralhar, questoes, sessao
+
+    base = {"materia": "Matemática", "lei_seca": False, "assunto": "Porcentagem", "situacao": "errou", "marcada": "A"}
+    alts = [{"letra": l, "texto": t} for l, t in zip("ABCDE", ["61", "62", "63", "64", "65"])]
+    for i in range(5):
+        questoes.salvar_real({**base, "enunciado": f"Quanto é? {i}", "alternativas": alts, "gabarito": "C"})
+    antes = db.rows("SELECT id, alternativas_json, gabarito FROM questao ORDER BY id")
+
+    os.environ["ZINC_HOJE"] = "2026-11-24"
+    st = sessao.montar_sessao(random.Random(7))
+    itens = st["itens"]
+    ordens = [db.row("SELECT ordem_alts FROM sessao_item WHERE id = ?", (it["item_id"],))["ordem_alts"] for it in itens]
+    assert all(ordens) and len(set(ordens)) > 1          # cada questão com sua ordem sorteada
+    for it in itens:
+        # "63" continua sendo a resposta, mas a letra na tela muda conforme a ordem sorteada
+        textos = [a["texto"] for a in it["questao"]["alternativas"]]
+        assert sorted(textos) == ["61", "62", "63", "64", "65"]
+        letra_63 = it["questao"]["alternativas"][textos.index("63")]["letra"]
+        r = sessao.responder(it["item_id"], letra_63)
+        assert r["correta"] and r["questao"]["gabarito"] == letra_63
+    # o banco guarda a resposta com a letra ORIGINAL e a questão continua idêntica
+    assert {x["resposta"] for x in db.rows("SELECT resposta FROM sessao_item")} == {"C"}
+    assert db.rows("SELECT id, alternativas_json, gabarito FROM questao ORDER BY id") == antes
+    fim = sessao.concluir(st["sessao"]["id"])
+    assert fim["resumo"]["pct"] == 100
+
+    # item antigo (sem ordem sorteada) aparece na ordem original
+    q = questoes.questao_publica(db.row("SELECT * FROM questao LIMIT 1"))
+    assert embaralhar.apresentar(q, "") is q
+
+
+def test_embaralhar_remapeia_letras_e_preserva_certo_errado():
+    from app import embaralhar
+
+    q = {"alternativas": [{"letra": l, "texto": t} for l, t in zip("ABCD", ["um", "dois", "três", "quatro"])],
+         "gabarito": "B", "explicacoes": [{"letra": "A", "motivo": "x"}, {"letra": "C", "motivo": "y"}],
+         "justificativa": "A alternativa B reproduz a lei; a alternativa A troca o prazo."}
+    ordem = '["C", "A", "D", "B"]'                       # na tela: A=três, B=um, C=quatro, D=dois
+    p = embaralhar.apresentar(q, ordem)
+    assert [a["texto"] for a in p["alternativas"]] == ["três", "um", "quatro", "dois"]
+    assert p["gabarito"] == "D"
+    assert p["explicacoes"] == [{"letra": "A", "motivo": "y"}, {"letra": "B", "motivo": "x"}]
+    assert p["justificativa"] == "A alternativa D reproduz a lei; a alternativa B troca o prazo."
+    assert embaralhar.para_original("D", ordem) == "B" and embaralhar.para_tela("B", ordem) == "D"
+    assert embaralhar.sortear_ordem('[{"letra": "C", "texto": "Certo"}, {"letra": "E", "texto": "Errado"}]',
+                                    random.Random(1)) == ""
+
+
+def test_conversa_com_professor(app_env, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import config, db, ia, jobs, questoes, sessao
+    from app.main import app
+
+    monkeypatch.setattr(jobs, "iniciar_worker", lambda: None)
+    recebido = []
+
+    def falso_conversar(q, resposta, historico, pergunta, modo=None):
+        recebido.append((q, resposta, list(historico), pergunta))
+        return f"resposta {len(recebido)}"
+
+    monkeypatch.setattr(ia, "conversar", falso_conversar)
+    config.set("modelos", {"ler": {"modelo": "claude-haiku-5-5", "esforco": "low"}})   # config antiga sem "conversar"
+    assert config.get("modelos")["conversar"] == {"modelo": "claude-opus-5-5", "esforco": "medium"}
+
+    alts = [{"letra": l, "texto": t} for l, t in zip("ABCDE", ["61", "62", "63", "64", "65"])]
+    r = questoes.salvar_real({"materia": "Matemática", "lei_seca": False, "assunto": "Porcentagem", "enunciado": "Quanto?",
+                              "alternativas": alts, "situacao": "errou", "marcada": "A", "gabarito": "C"})
+    os.environ["ZINC_HOJE"] = "2026-11-24"
+    it = sessao.montar_sessao(random.Random(5))["itens"][0]
+    with TestClient(app, base_url="https://t") as c:
+        c.post("/api/login", json={"senha": "9993"})
+        qid = r["questao_id"]
+        assert c.post(f"/api/questoes/{qid}/conversa", json={"pergunta": "Por que 63?", "item_id": it["item_id"]}).json()["texto"] == "resposta 1"
+        assert c.post(f"/api/questoes/{qid}/conversa", json={"pergunta": "Não entendi", "item_id": it["item_id"]}).status_code == 200
+        hist = c.get(f"/api/questoes/{qid}/conversa?item_id={it['item_id']}").json()
+        assert [m["papel"] for m in hist] == ["estudante", "professor", "estudante", "professor"]
+        # a segunda pergunta levou o histórico da primeira, e a questão foi enviada como apareceu na tela
+        assert [m["texto"] for m in recebido[1][2]] == ["Por que 63?", "resposta 1"]
+        assert [a["texto"] for a in recebido[0][0]["alternativas"]] == [a["texto"] for a in it["questao"]["alternativas"]]
+        assert c.post(f"/api/questoes/{qid}/conversa", json={"pergunta": "  "}).status_code == 400
+    assert db.row("SELECT COUNT(*) AS n FROM conversa")["n"] == 4

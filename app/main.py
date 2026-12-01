@@ -244,16 +244,90 @@ async def explicar(qid: int, request: Request):
     q = db.row("SELECT * FROM questao WHERE id = ?", (qid,))
     if not q:
         raise HTTPException(404)
-    if q["explicacao_detalhada"] and not body.get("refazer"):
+    item = None
+    if body.get("item_id"):
+        item = db.row("SELECT * FROM sessao_item WHERE id = ? AND questao_id = ?", (int(body["item_id"]), qid))
+    embaralhada = bool(item and item["ordem_alts"])
+    if embaralhada:
+        # letras da tela mudam a cada sessão: a explicação fica guardada no item da sessão
+        if item["explicacao"] and not body.get("refazer"):
+            return {"texto": item["explicacao"]}
+    elif q["explicacao_detalhada"] and not body.get("refazer"):
         return {"texto": q["explicacao_detalhada"]}
     pub = questoes.questao_publica(q)
+    if embaralhada:
+        from . import embaralhar
+        pub = embaralhar.apresentar(pub, item["ordem_alts"])
     t = db.row("SELECT * FROM topico WHERE id = ?", (q["topico_id"],))
     pub["texto_base"] = leis.texto_base_ref(q["dispositivo_ref"]) or (leis.texto_base_topico(t["id"]) if t else "")
     import anyio
 
     texto = await anyio.to_thread.run_sync(
         lambda: ia.explicar(pub, body.get("resposta"), modo=body.get("modo") or None))
-    db.get_conn().execute("UPDATE questao SET explicacao_detalhada = ? WHERE id = ?", (texto, qid))
+    if embaralhada:
+        db.get_conn().execute("UPDATE sessao_item SET explicacao = ? WHERE id = ?", (texto, item["id"]))
+    else:
+        db.get_conn().execute("UPDATE questao SET explicacao_detalhada = ? WHERE id = ?", (texto, qid))
+    return {"texto": texto}
+
+
+def _questao_na_tela(q: dict, item: dict | None) -> dict:
+    """Questão como o estudante viu (letras embaralhadas da sessão, quando houver), com o texto-base."""
+    from . import embaralhar
+
+    pub = questoes.questao_publica(q)
+    if item and item["ordem_alts"]:
+        pub = embaralhar.apresentar(pub, item["ordem_alts"])
+        pub["explicacao_detalhada"] = item["explicacao"]
+    t = db.row("SELECT * FROM topico WHERE id = ?", (q["topico_id"],))
+    pub["texto_base"] = leis.texto_base_ref(q["dispositivo_ref"]) or (leis.texto_base_topico(t["id"]) if t else "")
+    return pub
+
+
+def _item_da_conversa(qid: int, item_id) -> dict | None:
+    if not item_id:
+        return None
+    return db.row("SELECT * FROM sessao_item WHERE id = ? AND questao_id = ?", (int(item_id), qid))
+
+
+def _historico(qid: int, item: dict | None) -> list[dict]:
+    # questão embaralhada: conversa própria do item (as letras são as daquela sessão)
+    if item and item["ordem_alts"]:
+        return db.rows("SELECT papel, texto, criado_em FROM conversa WHERE questao_id = ? AND item_id = ? ORDER BY id",
+                       (qid, item["id"]))
+    return db.rows("SELECT papel, texto, criado_em FROM conversa WHERE questao_id = ? AND item_id IS NULL ORDER BY id",
+                   (qid,))
+
+
+@app.get("/api/questoes/{qid}/conversa")
+def ver_conversa(qid: int, item_id: int = 0):
+    return _historico(qid, _item_da_conversa(qid, item_id))
+
+
+@app.post("/api/questoes/{qid}/conversa")
+async def conversar(qid: int, request: Request):
+    body = _json_body(await request.body())
+    pergunta = str(body.get("pergunta", "")).strip()
+    if not pergunta:
+        raise ValueError("Escreva sua pergunta.")
+    if len(pergunta) > 4000:
+        raise ValueError("Pergunta longa demais.")
+    q = db.row("SELECT * FROM questao WHERE id = ?", (qid,))
+    if not q:
+        raise HTTPException(404)
+    item = _item_da_conversa(qid, body.get("item_id"))
+    pub = _questao_na_tela(q, item)
+    historico = _historico(qid, item)
+    import anyio
+
+    texto = await anyio.to_thread.run_sync(
+        lambda: ia.conversar(pub, body.get("resposta"), historico, pergunta, modo=body.get("modo") or None))
+    chave_item = item["id"] if (item and item["ordem_alts"]) else None
+    with db.tx() as conn:
+        conn.execute("INSERT INTO conversa(questao_id, item_id, papel, texto, criado_em) VALUES(?, ?, 'estudante', ?, ?)",
+                     (qid, chave_item, pergunta, db.agora()))
+        conn.execute("INSERT INTO conversa(questao_id, item_id, papel, texto, criado_em) VALUES(?, ?, 'professor', ?, ?)",
+                     (qid, chave_item, texto, db.agora()))
     return {"texto": texto}
 
 
@@ -514,6 +588,17 @@ def apagar_lei(lid: int):
 # ---------------------------------------------------------------------------
 # Configurações
 # ---------------------------------------------------------------------------
+
+@app.post("/api/sistema/reiniciar")
+def reiniciar_servidor():
+    """Encerra o processo depois de responder; o scripts/iniciar.ps1 (ou a tarefa de 5 em 5 minutos)
+    sobe de novo com o código atualizado. Evita precisar de administrador para aplicar atualizações."""
+    import os
+    import threading
+
+    threading.Timer(0.8, lambda: os._exit(3)).start()
+    return {"ok": True, "mensagem": "Reiniciando; volta em alguns segundos."}
+
 
 @app.get("/api/config")
 def ver_config():

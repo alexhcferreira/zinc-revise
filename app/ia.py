@@ -125,6 +125,8 @@ SYSTEM_LER = """Você lê questões de concurso público coladas por um estudant
 
 Regras de leitura:
 - Transcreva enunciado e alternativas fielmente, sem corrigir a redação. Letras das alternativas em maiúsculas (A, B, C, D, E). Em questões Certo/Errado use as letras "C" (Certo) e "E" (Errado).
+- Destaques visuais: preserve com esta marcação, dentro do enunciado e das alternativas: **texto** para negrito, grifado ou marcado com cor de fundo; __texto__ para sublinhado; *texto* para itálico. É OBRIGATÓRIO marcar quando o enunciado se refere a um termo "destacado", "grifado", "sublinhado", "em negrito" ou "em itálico" (comum em Língua Portuguesa). Não invente destaques que não existem no print.
+- Preserve as quebras de parágrafo do enunciado (textos de apoio, citações, itens I, II, III).
 - Situação da resposta, pelas cores das alternativas no print:
   - uma alternativa vermelha e outra verde: o estudante marcou a vermelha e errou; o gabarito é a verde. situacao = "errou", marcada = letra vermelha, gabarito = letra verde.
   - só uma alternativa verde, nenhuma vermelha: o estudante acertou. situacao = "acertou", marcada = gabarito = letra verde.
@@ -159,6 +161,8 @@ Tarefas:
    - "trecho_base": o trecho literal do texto-base que sustenta o gabarito.
    - "dispositivo_ref": o dispositivo cobrado.
    - Varie as pegadinhas e a posição da alternativa correta.
+   - Na justificativa e nas explicações, refira-se às alternativas pelo conteúdo, não pela letra: as alternativas são embaralhadas na hora de resolver.
+   - Se a questão perguntar sobre um termo destacado, marque-o no enunciado com **termo** (negrito/grifado) ou __termo__ (sublinhado). As questões reais podem trazer essa marcação.
 3. "fonte_externa": true somente se precisou usar texto de lei que não estava no texto-base; nesse caso liste as fontes em "fontes". Caso contrário false e "".
 
 Nunca atribua banca, ano ou prova às questões geradas. Escreva em português do Brasil."""
@@ -169,7 +173,9 @@ Explique a questão para o estudante de forma clara e didática, em português d
 - por que cada alternativa errada está errada, apontando a pegadinha usada;
 - se o estudante errou, por que a alternativa que ele marcou é tentadora e como não cair nela de novo;
 - uma dica curta de memorização, se houver uma boa.
-Use parágrafos curtos e listas simples. Não use tabelas nem títulos grandes. Não use HTML."""
+Use parágrafos curtos e listas simples. Não use tabelas nem títulos grandes. Não use HTML.
+No enunciado, **texto** indica termo em negrito/grifado e __texto__ termo sublinhado, como na prova.
+Use as letras das alternativas exatamente como aparecem na questão que você recebeu."""
 
 
 def prompt_ler(texto: str | None, tem_imagem: bool, materias: list[str], topicos: list[str], leis: list[str]) -> str:
@@ -210,6 +216,28 @@ def prompt_gerar(ctx: dict) -> tuple[str, str]:
         var.append("CONFERIR GABARITO: nenhuma (devolva gabaritos = []).")
     var.append(f"GERAR: {ctx['n_gerar']} questões inéditas.")
     return "\n\n".join(fixo), "\n\n".join(var)
+
+
+SYSTEM_CONVERSAR = """Você é um professor particular de cursinho para concursos (TJSP – Escrevente, banca Vunesp),
+especialista em lei seca e em Língua Portuguesa. Você está conversando com o estudante sobre UMA questão específica.
+- Responda exatamente o que ele perguntou, de forma direta e didática, em português do Brasil.
+- Se ele disser que não entendeu, explique de outro jeito: com exemplo concreto, analogia ou passo a passo. Não repita a mesma explicação.
+- Fundamente no texto da lei quando houver texto-base, citando o dispositivo.
+- Use as letras das alternativas exatamente como aparecem na questão abaixo.
+- No enunciado, **texto** indica termo em negrito/grifado e __texto__ termo sublinhado, como na prova.
+- Seja conciso: parágrafos curtos e listas simples. Sem tabelas, sem títulos grandes, sem HTML.
+- Se a pergunta fugir da questão, responda brevemente e traga de volta para o ponto."""
+
+
+def prompt_conversar(q: dict, resposta: str | None, historico: list[dict], pergunta: str) -> str:
+    partes = [prompt_explicar(q, resposta)]
+    if q.get("explicacao_detalhada"):
+        partes.append(f"Explicação que o estudante já leu:\n<<<\n{q['explicacao_detalhada']}\n>>>")
+    if historico:
+        linhas = [("Estudante: " if m["papel"] == "estudante" else "Professor: ") + m["texto"] for m in historico]
+        partes.append("Conversa até aqui:\n" + "\n\n".join(linhas))
+    partes.append(f"Nova mensagem do estudante:\n{pergunta}")
+    return "\n\n".join(partes)
 
 
 def prompt_explicar(q: dict, resposta: str | None) -> str:
@@ -432,6 +460,13 @@ def params_lote_gerar(ctx: dict) -> dict:
 
 def ler_resultado_lote(msg) -> dict:
     return _ler_resposta_api(msg, SCHEMA_GERAR)
+
+
+def conversar(q: dict, resposta: str | None, historico: list[dict], pergunta: str, modo: str | None = None) -> str:
+    prompt = prompt_conversar(q, resposta, historico, pergunta)
+    if modo_atual(modo) == "api":
+        return _rodar_api("conversar", SYSTEM_CONVERSAR, _conteudo_api(prompt), None)
+    return _rodar_assinatura("conversar", SYSTEM_CONVERSAR, prompt, None, timeout=600)
 
 
 def explicar(q: dict, resposta: str | None, modo: str | None = None) -> str:
