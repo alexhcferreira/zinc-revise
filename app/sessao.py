@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
 import random
 from datetime import date, timedelta
 
@@ -49,47 +48,40 @@ def topicos_vencidos(hoje: date | None = None) -> list[dict]:
     )
 
 
-def escolher_questoes(topico_id: int, n: int, proporcao_reais: int, rng: random.Random) -> list[int]:
-    """Mira metade reais/metade geradas; reais erradas no Tec e menos vistas primeiro;
-    evita as vistas nas últimas 2 revisões quando há alternativa."""
+def escolher_questoes(topico_id: int, n: int, rng: random.Random) -> list[int]:
+    """Reais primeiro (o máximo possível); geradas só completam o que faltar.
+    Entre as reais: erradas no Tec na frente e, entre elas, as mais difíceis.
+    Evita as vistas nas últimas 2 revisões quando há alternativa."""
     qs = db.rows(
-        "SELECT id, origem, resultado_no_tec, vezes_vista FROM questao WHERE topico_id = ? AND status = 'ativa'",
+        """SELECT q.id, q.origem, q.resultado_no_tec, q.vezes_vista, q.dificuldade,
+                  (SELECT COUNT(*) FROM sessao_item si JOIN sessao s ON s.id = si.sessao_id
+                    WHERE si.questao_id = q.id AND si.correta = 0 AND si.invalidada = 0 AND s.teste = 0) AS erros,
+                  (SELECT COUNT(*) FROM sessao_item si JOIN sessao s ON s.id = si.sessao_id
+                    WHERE si.questao_id = q.id AND si.correta = 1 AND si.invalidada = 0 AND s.teste = 0) AS acertos
+           FROM questao q WHERE q.topico_id = ? AND q.status = 'ativa'""",
         (topico_id,),
     )
     if not qs:
         return []
     vistos = ids_vistos_recentes(topico_id)
+    rng.shuffle(qs)  # desempate aleatório
 
-    def ordenar(lista, reais: bool):
-        rng.shuffle(lista)
-        if reais:
-            lista.sort(key=lambda q: (q["resultado_no_tec"] != "errou", q["vezes_vista"]))
-        else:
-            lista.sort(key=lambda q: q["vezes_vista"])
-        frescas = [q for q in lista if q["id"] not in vistos]
-        repetidas = [q for q in lista if q["id"] in vistos]
-        return frescas + repetidas
+    def peso_dificuldade(q) -> float:
+        # nota do Claude na leitura (1 a 5; sem nota = 3) + o histórico do próprio estudante na revisão
+        return (q["dificuldade"] or 3) + 2 * q["erros"] - q["acertos"]
 
-    reais = ordenar([q for q in qs if q["origem"] == "real"], True)
-    geradas = ordenar([q for q in qs if q["origem"] == "gerada"], False)
-    alvo_reais = math.ceil(n * proporcao_reais / 100)
-    alvo_geradas = n - alvo_reais
+    reais = sorted((q for q in qs if q["origem"] == "real"),
+                   key=lambda q: (q["resultado_no_tec"] != "errou", -peso_dificuldade(q), q["vezes_vista"]))
+    geradas = sorted((q for q in qs if q["origem"] == "gerada"), key=lambda q: q["vezes_vista"])
 
     def frescas(lista):
         return [q for q in lista if q["id"] not in vistos]
 
-    # primeiro só questões frescas, respeitando a proporção; depois completa com o que houver
-    escolhidas: list[dict] = []
-    fr, fg = frescas(reais), frescas(geradas)
-    escolhidas += fr[:alvo_reais]
-    escolhidas += fg[:alvo_geradas]
-    for lista in (fr, fg, reais, geradas):
-        for q in lista:
-            if len(escolhidas) >= n:
-                break
-            if q not in escolhidas:
-                escolhidas.append(q)
-    return [q["id"] for q in escolhidas[:n]]
+    def repetidas(lista):
+        return [q for q in lista if q["id"] in vistos]
+
+    ordem = frescas(reais) + frescas(geradas) + repetidas(reais) + repetidas(geradas)
+    return [q["id"] for q in ordem[:n]]
 
 
 def montar_sessao(rng: random.Random | None = None) -> dict:
@@ -110,7 +102,7 @@ def montar_sessao(rng: random.Random | None = None) -> dict:
         if limite and usados >= limite:
             break
         n = srs.questoes_por_revisao(t["etapa"], cfg)
-        ids = escolher_questoes(t["id"], n, int(cfg["proporcao_reais"]), rng)
+        ids = escolher_questoes(t["id"], n, rng)
         if not ids:
             sem_questoes.append(t["id"])
             continue

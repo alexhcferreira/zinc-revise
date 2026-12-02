@@ -606,7 +606,7 @@ def ver_config():
 
 
 EDITAVEIS = {"modo_ia", "claude_bin", "modelos", "intervalos", "intervalo_manutencao", "limiar_avancar",
-             "limiar_repetir", "questoes_primeira", "questoes_demais", "proporcao_reais", "minimo_geradas",
+             "limiar_repetir", "questoes_primeira", "questoes_demais",
              "limiar_banco_baixo", "limite_diario", "estilo_banca", "modo_teste_sessao"}
 
 

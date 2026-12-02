@@ -100,7 +100,7 @@ ApiProvider           → SDK anthropic (Messages API, Batch API, prompt caching
    - texto-base;
    - questões reais (inclusive as novas, como exemplo de estilo);
    - gabaritos provisórios a conferir;
-   - quantidade a gerar (para chegar perto de 50/50, com mínimo configurável).
+   - quantidade a gerar: a quantidade pedida menos as reais do tópico (reais primeiro; nunca negativa).
 3. O worker executa os jobs. No modo API, eles vão juntos num lote da Batch API.
 4. Ao terminar, as reais novas entram no banco, os gabaritos conferidos são gravados e as geradas são salvas.
 5. A UI mostra o progresso. O usuário pode continuar usando o app.
@@ -165,7 +165,7 @@ Cenário diário: 10 questões cadastradas, 3 tópicos gerados, cerca de 10 "Exp
 | Igual ao padrão, com geração em Sonnet Batch | ~US$ 0,50 | ~US$ 15 |
 
 - As **revisões em si não custam nada**: as questões já estão no banco.
-- Como a geração só acontece no botão e metade do banco é de questões reais (custo zero de geração), gera-se bem menos que no desenho inicial.
+- Como a geração só acontece no botão e as reais preenchem a quantidade antes (custo zero de geração), gera-se bem menos que no desenho inicial.
 - "Explicar melhor" em esforço alto é o item que mais cresce com o uso. Cada explicação gasta mais tokens de raciocínio.
 - Os PDFs da biblioteca custam uma vez só, no envio, e só se precisarem de limpeza pelo Haiku.
 - Os números acima são estimativas.

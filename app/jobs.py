@@ -12,7 +12,6 @@ import time
 import traceback
 
 from . import config, db, ia, leis
-from .questoes import situacao_banco
 
 log = logging.getLogger("zinc.jobs")
 
@@ -82,20 +81,11 @@ def montar_contexto(topico_id: int, quantidade: int | None = None) -> dict:
         raise ValueError("Tópico não existe mais.")
     reais = db.rows(
         "SELECT * FROM questao WHERE topico_id = ? AND origem = 'real' AND status = 'ativa' ORDER BY id", (topico_id,))
-    banco = situacao_banco(topico_id)
-    minimo = int(config.get("minimo_geradas"))
-    prop = int(config.get("proporcao_reais")) or 50
-    # alvo de geradas para ficar perto da proporção (padrão 50/50), com um mínimo
-    alvo_geradas = max(minimo, round(len(reais) * (100 - prop) / prop))
-    n_gerar = max(0, alvo_geradas - banco["geradas"])
-    if n_gerar == 0 and banco["banco_baixo"]:
-        n_gerar = minimo
-    n_gerar = min(n_gerar, 15)
-    if quantidade:
-        # quantidade escolhida no botão = total de questões que entram no banco nesta geração,
-        # contando as reais novas (copiadas). Só a diferença é gerada pelo Claude.
-        # Ex.: 5 reais novas e quantidade 15 -> copia as 5 e gera 10.
-        n_gerar = max(0, min(int(quantidade), 50) - banco["novas"])
+    # Reais primeiro: a quantidade pedida é preenchida com as questões reais do assunto
+    # e só o que faltar é gerado. Ex.: 30 reais e pedido de 20 -> não gera nada;
+    # 15 reais e pedido de 30 -> gera 15.
+    pedido = min(int(quantidade or 5), 50)
+    n_gerar = max(0, pedido - len(reais))
     conferir = [q["id"] for q in reais if q["gabarito_origem"] == "claude_provisorio"]
     material = db.row("SELECT texto FROM material_apoio WHERE topico_id = ? ORDER BY id DESC LIMIT 1", (topico_id,))
     return {

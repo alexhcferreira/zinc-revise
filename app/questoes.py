@@ -13,8 +13,7 @@ from . import config, db, leis
 def srs_cfg() -> dict:
     return {k: config.get(k) for k in (
         "intervalos", "intervalo_manutencao", "limiar_avancar", "limiar_repetir",
-        "questoes_primeira", "questoes_demais", "proporcao_reais", "minimo_geradas",
-        "limiar_banco_baixo", "limite_diario",
+        "questoes_primeira", "questoes_demais", "limiar_banco_baixo", "limite_diario",
     )}
 
 
@@ -90,6 +89,13 @@ def _alternativas_validas(alts: list) -> list[dict]:
     return out
 
 
+def _dificuldade(v) -> int | None:
+    try:
+        return max(1, min(5, int(v)))
+    except (TypeError, ValueError):
+        return None
+
+
 def salvar_real(d: dict) -> dict:
     """Salva a questão confirmada no cartão. Aplica a regra de novo erro no Tec (volta para a etapa 0)."""
     alternativas = _alternativas_validas(d.get("alternativas"))
@@ -128,12 +134,12 @@ def salvar_real(d: dict) -> dict:
         qid = conn.execute(
             """INSERT INTO questao(topico_id, origem, enunciado, alternativas_json, gabarito, gabarito_origem,
                    dispositivo_ref, marcada_no_tec, resultado_no_tec, imagem_path, assunto, tec_codigo, tec_prova,
-                   criado_em)
-               VALUES(?, 'real', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   dificuldade, criado_em)
+               VALUES(?, 'real', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (topico_id, d["enunciado"].strip(), json.dumps(alternativas, ensure_ascii=False), gabarito,
              origem_gab, d.get("dispositivo_ref", "").strip(), marcada, situacao, imagem_path,
              str(d.get("assunto", "")).strip(), str(d.get("tec_codigo", "")).strip().lstrip("#"),
-             str(d.get("tec_prova", "")).strip(), db.agora()),
+             str(d.get("tec_prova", "")).strip(), _dificuldade(d.get("dificuldade")), db.agora()),
         ).lastrowid
 
         voltou = False

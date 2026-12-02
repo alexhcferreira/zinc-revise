@@ -79,7 +79,7 @@ Antes de salvar, o app mostra um cartão com o que foi extraído: enunciado, alt
 
 ### 3.1 Princípios
 - O usuário tem **preferência por questões reais**, as que ele mesmo enviou do Tec. As **geradas também são bem-vindas** e completam o banco.
-- O banco de cada tópico mira **metade reais e metade geradas**. Quando há poucas reais, as geradas completam.
+- **Reais primeiro, sempre.** O app usa o máximo possível de questões reais; as geradas só completam quando faltam reais.
 - O app **nunca** busca questões reais na internet. As reais são só as enviadas pelo usuário.
 - Toda questão gerada é rotulada **"Inédita – estilo Vunesp"**. O app **nunca** atribui banca, ano ou prova a uma questão gerada.
 
@@ -108,8 +108,9 @@ Antes de salvar, o app mostra um cartão com o que foi extraído: enunciado, alt
   - dentro de cada tópico: processa só aquele tópico.
 - Ao apertar, para cada tópico o app:
   1. **copia para o banco** as questões reais enviadas desde a última geração;
+     a quantidade escolhida ao lado do botão (padrão 5) é preenchida **primeiro com todas as reais do tópico**;
   2. **confere o gabarito** das reais não respondidas (seção 2.2);
-  3. **gera questões inéditas** em quantidade suficiente para o banco ficar perto de 50% reais e 50% geradas, com um mínimo configurável (padrão: 5 por tópico).
+  3. **gera só o que faltar** para chegar à quantidade. Ex.: 30 reais e pedido de 20 → não gera nenhuma; 15 reais e pedido de 30 → gera 15.
 - **Aviso de banco baixo:** quando um tópico tem menos de **6 questões** não vistas recentemente, aparece um aviso sugerindo apertar "Gerar questões". A geração nunca é automática.
 - A geração roda em segundo plano. O usuário pode continuar usando o app enquanto isso.
 - **Nenhuma questão é gerada durante a sessão diária.** A sessão usa só o que já está no banco, abre na hora e não depende do Claude.
@@ -177,8 +178,9 @@ Se o usuário enviar uma nova questão real **errada** num tópico que já exist
 - Todas as matérias misturadas, com as questões **embaralhadas**, como num simulado.
 
 ### 5.2 Sorteio de questões por tópico
-1. Mira **metade reais e metade geradas** em cada tópico. Quando não há reais suficientes, as geradas completam, e vice-versa.
-2. Entre as reais, têm prioridade as **erradas no Tec** e as menos revistas.
+1. **Reais primeiro:** a sessão usa o máximo possível de questões reais; as geradas só entram quando não há reais suficientes (frescas).
+2. Entre as reais, a ordem é: **erradas no Tec** primeiro; depois as **mais difíceis**; depois as menos revistas.
+   - Dificuldade = nota de 1 a 5 dada pelo Claude ao ler a questão (sem nota conta 3) + 2 por erro na revisão − 1 por acerto na revisão.
 3. Evita, quando houver alternativa, questões vistas nas **últimas 2 revisões** do tópico.
 4. **Repetir questões é normal.** Não há limite de quantas vezes uma questão pode voltar ao longo do tempo. A janela do item 3 só evita repetição muito próxima.
 5. Nunca repete a mesma questão dentro da mesma sessão.

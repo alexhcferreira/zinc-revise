@@ -175,11 +175,11 @@ def test_fluxo_cadastro_geracao_sessao(app_env, monkeypatch):
     jobs.enfileirar_geracao()
     assert jobs.ciclo() is True
     ctx = chamadas[0]
-    assert ctx["n_gerar"] == 5          # mínimo 5 (2 reais pediriam 2)
+    assert ctx["n_gerar"] == 3          # padrão 5: 2 reais + 3 geradas
     assert ctx["conferir"] == [r2["questao_id"]]
     q2 = db.row("SELECT * FROM questao WHERE id = ?", (r2["questao_id"],))
     assert q2["gabarito"] == "C" and q2["gabarito_origem"] == "claude_conferido"
-    assert db.row("SELECT COUNT(*) AS n FROM questao WHERE origem = 'gerada'")["n"] == 5
+    assert db.row("SELECT COUNT(*) AS n FROM questao WHERE origem = 'gerada'")["n"] == 3
     assert db.row("SELECT COUNT(*) AS n FROM questao WHERE origem = 'real' AND no_banco = 0")["n"] == 0
 
     # amanhã: sessão com 3 questões (primeira revisão), mirando metade reais
@@ -343,7 +343,7 @@ def test_migracao_topico_vira_assunto(app_env):
     assert db.row("SELECT tema FROM materia")["tema"] == "Direito Administrativo"
 
 
-def test_quantidade_conta_reais_novas(app_env, monkeypatch):
+def test_quantidade_conta_reais_primeiro(app_env, monkeypatch):
     from app import ia, jobs, questoes
 
     chamadas = []
@@ -355,14 +355,39 @@ def test_quantidade_conta_reais_novas(app_env, monkeypatch):
         r = questoes.salvar_real({**base, "enunciado": f"Q{i}", "situacao": "errou", "marcada": "A", "gabarito": "B"})
     jobs.enfileirar_geracao(r["topico_id"], quantidade=15)
     jobs.ciclo()
-    assert chamadas[0]["n_gerar"] == 10          # 15 no total: 5 reais copiadas + 10 geradas
+    assert chamadas[0]["n_gerar"] == 10          # 15 pedidas: 5 reais + 10 geradas
     assert questoes.situacao_banco(r["topico_id"])["novas"] == 0
 
     chamadas.clear()
     questoes.salvar_real({**base, "enunciado": "Q9", "situacao": "errou", "marcada": "A", "gabarito": "B"})
-    jobs.enfileirar_geracao(r["topico_id"], quantidade=1)
+    jobs.enfileirar_geracao(r["topico_id"], quantidade=4)
     jobs.ciclo()
-    assert not chamadas                           # 1 real nova já completa a quantidade: só copia
+    assert not chamadas                           # 6 reais já cobrem as 4 pedidas: não gera nada
+
+
+def test_sessao_prefere_reais_erradas_e_dificeis(app_env):
+    import random
+
+    from app import db, questoes, sessao
+
+    base = {"materia": "Língua Portuguesa (Português)", "lei_seca": False, "assunto": "Verbos",
+            "alternativas": [{"letra": l, "texto": l} for l in "ABCDE"]}
+    ids = {}
+    for nome, sit, dif in [("acertou_dificil", "acertou", 5), ("errou_facil", "errou", 1),
+                           ("errou_dificil", "errou", 5), ("errou_sem_nota", "errou", None),
+                           ("acertou_facil", "acertou", 1)]:
+        r = questoes.salvar_real({**base, "enunciado": nome, "situacao": sit, "marcada": "A",
+                                  "gabarito": "A" if sit == "acertou" else "B", "dificuldade": dif})
+        ids[nome] = r["questao_id"]
+    tid = r["topico_id"]
+    with db.tx() as conn:  # uma gerada no banco: não deve entrar enquanto houver reais
+        conn.execute("""INSERT INTO questao(topico_id, origem, enunciado, alternativas_json, gabarito, gabarito_origem,
+                        no_banco, criado_em) VALUES(?, 'gerada', 'g', '[]', 'A', 'claude', 1, ?)""", (tid, db.agora()))
+    escolhidas = sessao.escolher_questoes(tid, 5, random.Random(1))
+    assert escolhidas == [ids["errou_dificil"], ids["errou_sem_nota"], ids["errou_facil"],
+                          ids["acertou_dificil"], ids["acertou_facil"]]
+    # com mais vagas do que reais, a gerada completa
+    assert len(sessao.escolher_questoes(tid, 6, random.Random(1))) == 6
 
 
 def test_numeros_de_artigo_e_blocos():

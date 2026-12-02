@@ -57,11 +57,12 @@ SCHEMA_LER = {
         "marcada": {"type": "string"},
         "gabarito": {"type": "string"},
         "confianca": {"type": "number"},
+        "dificuldade": {"type": "integer"},
         "observacoes": {"type": "string"},
     },
     "required": [
         "materia", "assunto", "tec_codigo", "tec_prova", "lei_seca", "tema", "dispositivo_ref", "lei_sigla", "enunciado",
-        "alternativas", "situacao", "marcada", "gabarito", "confianca", "observacoes",
+        "alternativas", "situacao", "marcada", "gabarito", "confianca", "dificuldade", "observacoes",
     ],
     "additionalProperties": False,
 }
@@ -132,6 +133,7 @@ Regras de leitura:
   - só uma alternativa verde, nenhuma vermelha: o estudante acertou. situacao = "acertou", marcada = gabarito = letra verde.
   - nenhuma cor, ou conteúdo em texto: situacao = "nao_respondeu", marcada = "". Nesse caso sugira em "gabarito" a letra que você considera correta (gabarito provisório).
 - Em tema escuro, alternativa riscada, print cortado ou dúvida, registre em "observacoes" e reduza "confianca" (0 a 1).
+- "dificuldade": de 1 (fácil) a 5 (muito difícil), para um candidato bem preparado da Vunesp. Pese: pegadinha sutil (troca de palavra, prazo, exceção), alternativas parecidas entre si, dispositivo pouco cobrado ou muita interpretação.
 
 Cabeçalho do TecConcursos (copie EXATAMENTE como aparece no print, caractere por caractere, com parênteses, acentos, "nº", "º" e números; não resuma, não corrija, não reescreva):
 - "materia": o texto depois de "Matéria:". Ex.: "Direito Administrativo (Doutrina e Leis Federais)".

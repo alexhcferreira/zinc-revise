@@ -221,7 +221,7 @@ MIGRACOES = {
     "lei": {"apelidos": "TEXT NOT NULL DEFAULT ''"},
     "sessao_item": {"ordem_alts": "TEXT NOT NULL DEFAULT ''", "explicacao": "TEXT NOT NULL DEFAULT ''"},
     "questao": {"assunto": "TEXT NOT NULL DEFAULT ''", "tec_codigo": "TEXT NOT NULL DEFAULT ''",
-                "tec_prova": "TEXT NOT NULL DEFAULT ''"},
+                "tec_prova": "TEXT NOT NULL DEFAULT ''", "dificuldade": "INTEGER"},
 }
 
 

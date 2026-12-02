@@ -29,8 +29,6 @@ DEFAULTS: dict[str, Any] = {
     "limiar_repetir": 50,
     "questoes_primeira": 3,
     "questoes_demais": 5,
-    "proporcao_reais": 50,
-    "minimo_geradas": 5,
     "limiar_banco_baixo": 6,
     "limite_diario": 0,               # 0 = sem limite
     "modo_teste_sessao": False,       # sessão com todas as questões, sem mexer na revisão

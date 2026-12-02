@@ -442,7 +442,7 @@
 
   /* campo de quantidade + botão "Gerar questões" */
   function botaoGerar(topicoId, opc = {}) {
-    const qtd = h("input", { class: "inp qtd", type: "number", min: "1", max: "50", value: "5", "aria-label": "Quantidade de questões (reais novas + geradas)", title: "Quantas questões entram no banco: as reais novas são copiadas e o resto é gerado" });
+    const qtd = h("input", { class: "inp qtd", type: "number", min: "1", max: "50", value: "5", "aria-label": "Quantidade de questões (reais + geradas)", title: "Quantas questões o assunto deve ter: as reais que você cadastrou entram primeiro e só o que faltar é gerado" });
     const btn = h("button", { class: "btn " + (opc.classe || "prim"), disabled: !!opc.desabilitado, title: opc.titulo || null,
       onclick: () => gerar(topicoId, null, parseInt(qtd.value, 10) || 5) }, icone("gerar"), opc.rotulo || "Gerar questões");
     return h("span", { class: "gerar-grupo" + (opc.pequeno ? " sm" : "") }, qtd, btn);
@@ -723,7 +723,7 @@
         try {
           const r = await api("/api/questoes", { method: "POST", body: {
             tema: fTema.value, materia: fMateria.value, assunto: fAssunto.value, lei_seca: d.lei_seca, dispositivo_ref: d.dispositivo_ref || "",
-            tec_codigo: d.tec_codigo || "", tec_prova: fProva.value,
+            tec_codigo: d.tec_codigo || "", tec_prova: fProva.value, dificuldade: d.dificuldade || null,
             enunciado: fEnun.value, alternativas: alts, situacao, marcada, gabarito, gabarito_editado: gabEditado, upload_id: d.upload_id,
           } });
           let msg = "Questão salva em " + fAssunto.value + ".";
@@ -1677,15 +1677,13 @@
       questoes_primeira: h("input", { class: "inp", type: "number", min: "1", value: c.questoes_primeira }),
       questoes_demais: h("input", { class: "inp", type: "number", min: "1", value: c.questoes_demais }),
       limite_diario: h("input", { class: "inp", type: "number", min: "0", value: c.limite_diario }),
-      proporcao_reais: h("input", { class: "inp", type: "number", min: "0", max: "100", value: c.proporcao_reais }),
-      minimo_geradas: h("input", { class: "inp", type: "number", min: "0", value: c.minimo_geradas }),
       limiar_banco_baixo: h("input", { class: "inp", type: "number", min: "0", value: c.limiar_banco_baixo }),
     };
     const rot = {
       intervalos: "Intervalos em dias (etapa 0 em diante)", intervalo_manutencao: "Manutenção (dias)",
       limiar_avancar: "Avança com acerto a partir de (%)", limiar_repetir: "Repete a partir de (%); abaixo volta",
       questoes_primeira: "Questões na 1ª revisão", questoes_demais: "Questões nas demais", limite_diario: "Limite diário de tópicos (0 = sem limite)",
-      proporcao_reais: "Proporção de questões reais (%)", minimo_geradas: "Mínimo de geradas por tópico", limiar_banco_baixo: "Aviso de banco baixo abaixo de",
+      limiar_banco_baixo: "Aviso de banco baixo abaixo de",
     };
     main.appendChild(card("Revisão espaçada e banco", null, null, h("div", { class: "card-corpo" },
       h("div", { class: "grade g3", style: { gap: "14px" } }, Object.keys(campos).map((k) => h("label", { class: "campo" }, h("span", null, rot[k]), campos[k]))),
